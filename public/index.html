@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>eBay product finder</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f5,#151816);--card:light-dark(#fff,#1e2320);--ink:light-dark(#18211c,#e8ece9);--dim:light-dark(#5a665f,#9aa69f);--line:light-dark(#dce1dd,#333a35);--go:light-dark(#176b45,#6ed3a0);--mid:light-dark(#8a5a00,#e6b450);--no:light-dark(#a3342b,#f08a80)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:28px 18px}h1{font-size:24px;margin:0 0 18px}h2{font-size:18px;margin:0 0 12px}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 11px}
+button{cursor:pointer}button.main{background:var(--go);border-color:var(--go);color:var(--bg)}button:disabled{opacity:.5;cursor:default}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.bar input{flex:1;min-width:200px}
+.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%}th,td{padding:10px 12px;text-align:right;border-top:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+thead th{border:0;color:var(--dim);font-weight:500;font-size:13px}th:first-child,td:first-child{text-align:left;white-space:normal;min-width:210px}
+td button{border:0;background:none;padding:0;text-align:left;text-decoration:underline;text-underline-offset:3px}
+.test{color:var(--go);font-weight:600}.watch{color:var(--mid);font-weight:600}.skip{color:var(--no);font-weight:600}
+#msg{min-height:24px;color:var(--dim)}.dim{color:var(--dim)}.empty{padding:36px 18px;text-align:center}
+dialog{width:min(680px,94vw);border:1px solid var(--line);border-radius:10px;background:var(--bg);color:inherit;padding:22px}dialog::backdrop{background:#0008}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}label{display:grid;gap:3px;font-size:13px;color:var(--dim)}label>*{color:var(--ink);font-size:15px;width:100%}.wide{grid-column:1/-1}
+ul{margin:4px 0 14px;padding-left:20px}dialog .bar{margin:16px 0 0}
+</style></head><body><main>
+<h1>eBay product finder</h1>
+<form class="bar" id="find"><input name="q" placeholder="Search eBay for a niche, e.g. garage organizer" aria-label="Niche to search"><button class="main">Find products</button>
+<button type="button" id="add">Add one</button><button type="button" id="imp">Import CSV</button><input type="file" id="file" accept=".csv" hidden></form>
+<p id="msg" role="status"></p>
+<div class="scroll" id="out"></div></main>
+<dialog id="dlg"><h2 id="title"></h2><div id="why"></div><form id="form" class="grid"></form>
+<div class="bar"><button class="main" form="form">Save</button><button id="check">Check competition on eBay</button><button id="del">Delete</button><button id="close">Close</button></div><p id="err" class="skip" role="alert"></p></dialog>
+<script type="module">
+const $=(i)=>document.getElementById(i);
+const el=(t,props={},...kids)=>{const e=Object.assign(document.createElement(t),props);e.append(...kids);return e};
+const money=(n)=>n==null?'unknown':(n<0?'-$':'$')+Math.abs(n).toFixed(2), num=(n)=>n??'unknown';
+const FIELDS=[['name','Product name'],['price','Selling price ($)'],['cost','Product cost ($)'],['shipping','Shipping cost ($)'],['shipDays','Delivery time (days)'],['sold90','Units sold, last 90 days'],['active','Active eBay listings'],['supplierType','Supplier type',['wholesale','retail']],['branded','Brand-name item?',['yes','no']],['risky','Safety or legal risk?',['yes','no']],['fragile','Fragile or bulky?',['yes','no']],['supplierUrl','Supplier link'],['ebayUrl','eBay link'],['notes','Notes']];
+let list=[],current=null,connected=false;
+async function api(method,path,data){const r=await fetch('/api/'+path,{method,headers:{'content-type':'application/json'},body:data&&JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+async function load(){({products:list,connected}=await api('GET','products'));draw()}
+function draw(){
+  if(!list.length)return $('out').replaceChildren(el('div',{className:'empty dim',textContent:connected?'No products yet. Search a niche above to begin.':'No products yet. Add one, import a CSV, or connect eBay to search.'}));
+  const row=(p)=>{const r=p.result;return el('tr',{},el('td',{},el('button',{textContent:p.name,onclick:()=>open(p)})),el('td',{className:r.verdict,textContent:r.verdict}),...[num(r.score),money(p.price),money(r.money?.net),num(p.sold90),num(p.active),r.unknowns.length||'none'].map(t=>el('td',{textContent:t})))};
+  $('out').replaceChildren(el('table',{},el('thead',{},el('tr',{},...['Product','Verdict','Score','Sells for','Profit per sale','Sold in 90 days','Active listings','Still unknown'].map(t=>el('th',{textContent:t})))),el('tbody',{},...list.map(row))));
+}
+function open(p){
+  current=p;$('err').textContent='';$('title').textContent=p?p.name:'Add a product';$('check').hidden=$('del').hidden=!p;$('check').disabled=!connected;
+  const why=[];
+  if(p){const r=p.result;
+    why.push(el('p',{},el('span',{className:r.verdict,textContent:r.verdict}),`, score ${num(r.score)}`));
+    if(r.money)why.push(el('p',{className:'dim',textContent:`After ${money(r.money.fees)} eBay fees and ${money(r.money.returns)} set aside for returns, you keep ${money(r.money.net)} (${Math.round(r.money.margin*100)}%).`}));
+    for(const[h,l]of[['Why to skip it',r.rejects],['Still to check',r.unknowns]])if(l.length)why.push(el('strong',{textContent:h}),el('ul',{},...l.map(t=>el('li',{textContent:t}))));
+    const links=[['eBay listing',p.ebayUrl],['Supplier',p.supplierUrl]].filter(x=>x[1]);
+    if(links.length)why.push(el('p',{className:'bar'},...links.map(([t,h])=>el('a',{textContent:t,href:h,target:'_blank',rel:'noopener noreferrer'}))));
+  }
+  $('why').replaceChildren(...why);
+  $('form').replaceChildren(...FIELDS.map(([k,label,opts])=>{
+    let v=p?.[k];if(typeof v==='boolean')v=v?'yes':'no';
+    const c=opts?el('select',{name:k},new Option('unknown',''),...opts.map(o=>new Option(o,o))):el(k==='notes'?'textarea':'input',{name:k});
+    c.value=v??'';if(k==='name')c.required=true;return el('label',{className:['name','notes'].includes(k)?'wide':''},label,c)}));
+  if(!$('dlg').open)$('dlg').showModal();
+}
+const guard=(target,fn)=>async(e)=>{e.preventDefault();const b=e.submitter??e.currentTarget;b.disabled=true;target.textContent='';try{await fn(e)}catch(x){target.textContent=x.message}finally{b.disabled=false}};
+const added=(r)=>$('msg').textContent=r.added?`Added ${r.added} product${r.added>1?'s':''}.`:'Nothing new to add.';
+$('find').onsubmit=guard($('msg'),async()=>{const q=$('find').elements.q.value;$('msg').textContent='Searching eBay…';added(await api('POST','discover',{q}));await load()});
+$('add').onclick=()=>open(null);$('imp').onclick=()=>$('file').click();$('close').onclick=()=>$('dlg').close();
+$('file').onchange=guard($('msg'),async()=>{const f=$('file').files[0];if(!f)return;const csv=await f.text();$('file').value='';added(await api('POST','import',{csv}));await load()});
+$('form').onsubmit=guard($('err'),async()=>{const d=Object.fromEntries(new FormData($('form')));if(current)await api('PUT','products/'+current.id,d);else if(!(await api('POST','products',d)).added)throw Error('That product is already on your list');await load();$('dlg').close()});
+$('check').onclick=guard($('err'),async()=>{await api('POST',`products/${current.id}/check`,{});await load();open(list.find(p=>p.id===current.id))});
+$('del').onclick=guard($('err'),async()=>{if(!confirm('Delete this product?'))return;await api('DELETE','products/'+current.id);await load();$('dlg').close()});
+load().catch(e=>$('msg').textContent=e.message);
+</script></body></html>
