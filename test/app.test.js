@@ -63,6 +63,21 @@ test('discover sorts by pace and survives an ended listing', async () => {
   assert.deepEqual((await c.discover('x')).map((p) => p.name), ['fast', 'slow']);
   await assert.rejects(ebayClient({}).discover('x'), /not connected/);
 });
+test('concurrent eBay requests share one token exchange', async () => {
+  let authCalls = 0;
+  const concurrentFetch = async (u) => {
+    if (u.includes('oauth2')) {
+      authCalls++;
+      await new Promise((r) => setTimeout(r, 10));
+      return reply({ access_token: 'shared', expires_in: 7200 });
+    }
+    if (u.includes('/item/')) return reply({ estimatedAvailabilities: [] });
+    return reply({ itemSummaries: [{ itemId: '1', title: 'One', price: { value: '10' } }] });
+  };
+  const c = ebayClient({ id: 'a', secret: 'b', fetch: concurrentFetch });
+  await Promise.all([c.discover('one'), c.discover('two')]);
+  assert.equal(authCalls, 1);
+});
 test('server: add, search, check, edit, delete', async (t) => {
   const store = openStore(join(await mkdtemp(join(tmpdir(), 'finder-')), 'd', 'p.json'));
   const s = app({ store, ebay: ebayClient({ id: 'a', secret: 'b', fetch: fake }), connected: true });

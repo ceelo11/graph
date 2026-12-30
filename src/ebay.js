@@ -15,24 +15,29 @@ export function pace90(sold, created, now = Date.now()) {
 }
 
 export function ebayClient({ id, secret, fetch: f = globalThis.fetch }) {
-  let token, expires = 0;
+  let token, expires = 0, authPromise;
   async function auth() {
     if (!id || !secret) throw new Error('eBay is not connected. Add EBAY_CLIENT_ID and EBAY_CLIENT_SECRET to .env');
     if (token && Date.now() < expires) return token;
-    const res = await f(`${API}/identity/v1/oauth2/token`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(15000),
-      headers: {
-        'content-type': 'application/x-www-form-urlencoded',
-        authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`,
-      },
-      body: 'grant_type=client_credentials&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope',
-    });
-    if (!res.ok) throw new Error(`eBay sign-in failed (${res.status}). Check your keys`);
-    const j = await res.json();
-    token = j.access_token;
-    expires = Date.now() + (j.expires_in - 60) * 1000;
-    return token;
+    if (!authPromise) {
+      authPromise = (async () => {
+        const res = await f(`${API}/identity/v1/oauth2/token`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(15000),
+          headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`,
+          },
+          body: 'grant_type=client_credentials&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope',
+        });
+        if (!res.ok) throw new Error(`eBay sign-in failed (${res.status}). Check your keys`);
+        const j = await res.json();
+        token = j.access_token;
+        expires = Date.now() + (j.expires_in - 60) * 1000;
+        return token;
+      })().finally(() => { authPromise = null; });
+    }
+    return authPromise;
   }
   async function get(path) {
     const res = await f(API + path, {
